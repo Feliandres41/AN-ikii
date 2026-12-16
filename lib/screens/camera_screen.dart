@@ -14,12 +14,17 @@ class CameraScreen extends StatefulWidget {
   State<CameraScreen> createState() => _CameraScreenState();
 }
 
-class _CameraScreenState extends State<CameraScreen> {
+class _CameraScreenState extends State<CameraScreen>
+    with WidgetsBindingObserver {
   bool ayuda = true;
   bool cargando = false;
   //camara
   CameraController? _controller;
   List<CameraDescription> cameras = [];
+  bool _isInitializingCamera = false;
+  bool _cameraPaused = false;
+  bool _disposeAfterInitialization = false;
+  Future<void>? _cameraDisposal;
 
   Future<XFile?> tomarFoto() async {
     final controller = _controller;
@@ -52,29 +57,105 @@ class _CameraScreenState extends State<CameraScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initializeCamera();
   }
 
-  Future<void> _initializeCamera() async {
-    cameras = await availableCameras();
-    if (!mounted) return;
-
-    if (cameras.isEmpty) {
-      return;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _cameraPaused = true;
+      if (_isInitializingCamera) {
+        _disposeAfterInitialization = true;
+      } else {
+        _cameraDisposal = _disposeCameraController();
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      _cameraPaused = false;
+      _disposeAfterInitialization = false;
+      if (_controller == null) {
+        _initializeCamera();
+      }
     }
+  }
 
-    final controller = CameraController(cameras[0], ResolutionPreset.ultraHigh);
-    _controller = controller;
+  Future<void> _disposeCameraController() async {
+    final controller = _controller;
+    _controller = null;
+    if (mounted) setState(() {});
+    await controller?.dispose();
+  }
 
-    await controller.initialize();
+  Future<void> _initializeCamera() async {
+    if (_isInitializingCamera || _controller != null || _cameraPaused) return;
+    _isInitializingCamera = true;
+    CameraController? controller;
 
-    if (!mounted) return;
+    try {
+      await _cameraDisposal;
+      _cameraDisposal = null;
+      if (!mounted || _cameraPaused) return;
 
-    setState(() {});
+      cameras = await availableCameras();
+      if (!mounted || _cameraPaused) return;
+
+      if (cameras.isEmpty) {
+        return;
+      }
+
+      controller = CameraController(
+        cameras[0],
+        ResolutionPreset.ultraHigh,
+        enableAudio: false,
+      );
+      _controller = controller;
+
+      await controller.initialize();
+
+      if (!mounted) return;
+
+      setState(() {});
+    } on CameraException catch (error) {
+      if (identical(_controller, controller)) {
+        _controller = null;
+        await controller?.dispose();
+      }
+      if (!mounted) return;
+      final mensaje = switch (error.code) {
+        'CameraAccessDenied' =>
+          'Se denegó el permiso de cámara. Vuelve a intentarlo y selecciona Permitir.',
+        'CameraAccessDeniedWithoutPrompt' =>
+          'El acceso a la cámara está desactivado. Habilítalo en Ajustes del iPhone.',
+        'CameraAccessRestricted' =>
+          'El acceso a la cámara está restringido en este dispositivo.',
+        _ =>
+          'No se pudo acceder a la cámara: ${error.description ?? error.code}',
+      };
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(mensaje)));
+    } catch (e) {
+      if (identical(_controller, controller)) {
+        _controller = null;
+        await controller?.dispose();
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo inicializar la cámara: $e')),
+      );
+    } finally {
+      _isInitializingCamera = false;
+      if (_disposeAfterInitialization && _cameraPaused) {
+        _disposeAfterInitialization = false;
+        await _disposeCameraController();
+      }
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     final controller = _controller;
     _controller = null;
     controller?.dispose();
@@ -275,7 +356,7 @@ class _ResultadoCamara extends StatelessWidget {
                       "Texto en inglés: ${resultado["objeto_eng"] ?? "Sin información"}",
                       style: TextStyle(
                         color: ThemeApk.verdeModoOscuro,
-                        fontSize: tamanoTextoTermino+5,
+                        fontSize: tamanoTextoTermino + 5,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
@@ -294,7 +375,7 @@ class _ResultadoCamara extends StatelessWidget {
                   "Pronunciación: ${resultado["pronunciacion"] ?? "Sin información"}",
                   style: TextStyle(
                     color: temas.letrasModoOscuro,
-                    fontSize: tamanoTextoPronunciacion+5,
+                    fontSize: tamanoTextoPronunciacion + 5,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -306,7 +387,7 @@ class _ResultadoCamara extends StatelessWidget {
                   "Texto en español: ${resultado["objeto_esp"] ?? "Sin información"}",
                   style: TextStyle(
                     color: temas.letrasModoOscuro,
-                    fontSize: tamanoTextoPronunciacion+5,
+                    fontSize: tamanoTextoPronunciacion + 5,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
